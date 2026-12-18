@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unison piano tuner</title>
+<meta name="claude:search" content="A piano tuning app that listens to every string of one key at once, so no strings need muting. Pick a key on an 88-key keyboard and a ring split into one, two or three segments shows each string; a segment fills left to right as its string nears the target pitch. Works like a chromatic or strobe tuner built for unisons, live from a microphone or from a recording.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4efe6,#0c0c0e);--ink:light-dark(#141414,#f1ece2);--mute:light-dark(#655f56,#9d978c);--card:light-dark(#fffaf1,#18181b);--line:light-dark(#d8cfc1,#2c2c31);--felt:#d0142f;--ok:#22b37f;--near:light-dark(#141414,#f1ece2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--felt);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{max-width:560px;margin:0 auto;padding:14px 16px 8px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:20px;font-weight:800;margin:0;line-height:1.1}
+#status{font-size:14px;color:var(--mute);margin:4px 0 0}
+.stage{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:6px;margin-top:6px}
+.nav{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);font-size:18px;cursor:pointer}
+#ring{width:100%;max-width:400px;aspect-ratio:1;margin:0 auto;display:block}
+#ring .trk{fill:var(--ink);opacity:.09}
+#ring .fil{transition:fill .25s}
+#ring clipPath rect{transition:width .18s ease-out}
+#ring .lbl{font:700 12px Figtree,sans-serif;text-anchor:middle;dominant-baseline:central;fill:var(--ink)}
+#ring .plate{fill:var(--bg);opacity:.9}
+#ring .num{font-size:8px;font-weight:600;opacity:.7}
+#ring .note{font:800 34px Figtree,sans-serif;text-anchor:middle;fill:var(--ink)}
+#ring .hz{font:600 8.5px Figtree,sans-serif;text-anchor:middle;fill:var(--mute)}
+#ring.stale .fil{opacity:.45}
+</style>
+<main>
+<header>
+  <div><h1>Unison piano tuner</h1><p id="status">Pick a key, then tap Listen.</p></div>
+  <button id="go" class="go">Listen</button>
+</header>
+<div class="stage">
+  <button class="nav" id="prev" aria-label="Previous key">◀</button>
+  <svg id="ring" viewBox="0 0 200 200" role="img" aria-label="String tuning ring"></svg>
+  <button class="nav" id="next" aria-label="Next key">▶</button>
+</div>
+<style>
+.go{flex:none;min-height:44px;padding:0 22px;border:0;border-radius:999px;background:var(--felt);color:#fff;font-weight:800;cursor:pointer}
+.go.on{background:var(--ink);color:var(--bg)}
+#rows{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+#rows li{display:grid;grid-template-columns:12px auto minmax(0,1fr) auto;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-size:15px}
+#rows i{width:12px;height:12px;border-radius:50%;background:var(--line)}
+#rows b{font-weight:800}
+#rows span{color:var(--mute);overflow-wrap:anywhere}
+#rows em{font-style:normal;font-weight:800;font-variant-numeric:tabular-nums}
+#sum{font-size:14px;color:var(--mute);margin:8px 2px 0;min-height:21px}
+</style>
+<ul id="rows"></ul>
+<p id="sum"></p>
+<style>
+.kb{margin-top:12px;overflow-x:auto;scrollbar-width:thin;border-top:6px solid var(--felt);background:#111;padding-bottom:4px}
+.keys{position:relative;height:118px}
+.keys button{position:absolute;top:0;border:0;padding:0;cursor:pointer;display:flex;align-items:flex-end;justify-content:center;font-size:10px;font-weight:600}
+.keys .w{width:31px;height:118px;background:#f6f1e7;color:#6d675e;border-right:1px solid #bdb5a8;border-radius:0 0 4px 4px;padding-bottom:5px}
+.keys .b{width:19px;height:72px;background:#151515;color:#888;z-index:2;border-radius:0 0 3px 3px;box-shadow:0 2px 0 #000}
+.keys .sel{background:var(--felt)!important;color:#fff!important}
+.keys .w.sel{border-color:var(--felt)}
+</style>
+<div class="kb" id="kb"><div class="keys" id="keys"></div></div>
+<style>
+.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.ctl label{display:grid;gap:4px;font-size:13px;color:var(--mute);border-radius:10px}
+.ctl select,.ctl input{min-height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px;width:100%}
+.seg3{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg3 button{min-height:42px;border:0;background:none;cursor:pointer;font-weight:700}
+.seg3 button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row2{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.btn{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--card);cursor:pointer;font-weight:600;display:inline-flex;align-items:center}
+.btn input{display:none}
+.fine{font-size:13px;color:var(--mute);margin:14px 2px 24px}
+.fine p{margin:0 0 6px}
+</style>
+<div class="ctl">
+  <label>Strings on this key<div class="seg3" id="sc"><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></label>
+  <label>Listen to partial<select id="partial"><option value="auto">Auto</option><option value="1">1 (fundamental)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+  <label>Detail<select id="win"><option value="2">Fast (2 s)</option><option value="4">Balanced (4 s)</option><option value="6">Fine (6 s)</option></select></label>
+  <label>A4 reference (Hz)<input id="a4" type="number" inputmode="decimal" min="415" max="466" step="0.1" value="440"></label>
+</div>
+<div class="row2">
+  <button class="btn" id="reorder">Re-sort strings</button>
+  <label class="btn">Analyze a recording<input id="file" type="file" accept="audio/*,video/*"></label>
+</div>
+<div class="fine">
+  <p id="res"></p>
+  <p>Strike the key and hold it. Segment 1 is the lowest-pitched string when first heard; after that each segment follows its own string as you move the pin, so turn one pin and watch which segment moves.</p>
+  <p>A segment is empty at 50¢ off and full when in tune (green within 1¢). Strings closer together than the detail limit show as one pitch: they're matched to within that.</p>
+</div>
+</main>
+<script>
+// ENGINE START
+function lowpass(fc, fs) {
+  const w0 = 2 * Math.PI * fc / fs, cw = Math.cos(w0), al = Math.sin(w0) / (2 * Math.SQRT1_2), a0 = 1 + al;
+  return { b0: (1 - cw) / 2 / a0, b1: (1 - cw) / a0, b2: (1 - cw) / 2 / a0, a1: -2 * cw / a0, a2: (1 - al) / a0 };
+}
+class Tracker {
+  constructor(sr) { this.sr = sr; }
+  setup(fp, T) {
+    const sr = this.sr;
+    this.fp = fp; this.T = T;
+    this.band = fp * (Math.pow(2, 60 / 1200) - 1);
+    const want = Math.max(40, 3.2 * this.band);
+    this.D = Math.max(1, Math.floor(sr / want));
+    this.fsb = sr / this.D;
+    this.c = lowpass(Math.min(1.3 * this.band, 0.42 * this.fsb), sr);
+    this.z = new Float64Array(8);
+    this.N = Math.max(16, Math.round(T * this.fsb));
+    this.re = new Float64Array(this.N); this.im = new Float64Array(this.N);
+    this.w = 0; this.n = 0; this.ph = 0; this.k = 0;
+    this.dp = 2 * Math.PI * fp / sr;
+    this.M = 481;
+  }
+  push(x) {
+    const { b0, b1, b2, a1, a2 } = this.c, z = this.z, TAU = 2 * Math.PI;
+    let ph = this.ph, k = this.k, y;
+    for (let i = 0; i < x.length; i++) {
+      let I = x[i] * Math.cos(ph), Q = -x[i] * Math.sin(ph);
+      y = b0 * I + z[0]; z[0] = b1 * I - a1 * y + z[1]; z[1] = b2 * I - a2 * y; I = y;
+      y = b0 * I + z[2]; z[2] = b1 * I - a1 * y + z[3]; z[3] = b2 * I - a2 * y; I = y;
+      y = b0 * Q + z[4]; z[4] = b1 * Q - a1 * y + z[5]; z[5] = b2 * Q - a2 * y; Q = y;
+      y = b0 * Q + z[6]; z[6] = b1 * Q - a1 * y + z[7]; z[7] = b2 * Q - a2 * y; Q = y;
+      ph += this.dp; if (ph > TAU) ph -= TAU;
+      if (++k >= this.D) { k = 0; this.re[this.w] = I; this.im[this.w] = Q; this.w = (this.w + 1) % this.N; this.n++; }
+    }
+    this.ph = ph; this.k = k;
+  }
+  spectrum() {
+    const N = this.N, L = Math.min(this.n, N);
+    if (L < N * 0.4) return null;
+    const re = new Float64Array(L), im = new Float64Array(L);
+    let ws = 0;
+    for (let j = 0, s = (this.w - L + N) % N; j < L; j++) {
+      const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * (j + 0.5) / L), q = (s + j) % N;
+      re[j] = this.re[q] * w; im[j] = this.im[q] * w; ws += w;
+    }
+    const M = this.M, mag = new Float64Array(M), f = new Float64Array(M), b = this.band;
+    for (let m = 0; m < M; m++) {
+      const fm = -b + 2 * b * m / (M - 1), th = -2 * Math.PI * fm / this.fsb, cr = Math.cos(th), ci = Math.sin(th);
+      let pr = 1, pi = 0, sr = 0, si = 0;
+      for (let j = 0; j < L; j++) {
+        sr += re[j] * pr - im[j] * pi; si += re[j] * pi + im[j] * pr;
+        const t = pr * cr - pi * ci; pi = pr * ci + pi * cr; pr = t;
+      }
+      f[m] = fm; mag[m] = 2 * Math.hypot(sr, si) / ws;
+    }
+    return { f, mag, step: 2 * b / (M - 1), fp: this.fp, T: L / this.fsb };
+  }
+}
+function findPeaks(sp, k) {
+  const { f, mag, step, fp, T } = sp, M = mag.length;
+  let max = 0; for (let m = 0; m < M; m++) if (mag[m] > max) max = mag[m];
+  const med = Float64Array.from(mag).sort()[M >> 1];
+  if (max < 3e-4 || max < 8 * med) return { peaks: [], level: max };
+  const c = [];
+  for (let m = 3; m < M - 3; m++) {
+    if (mag[m] > mag[m - 1] && mag[m] >= mag[m + 1] && mag[m] > 0.15 * max) {
+      const a = Math.log(mag[m - 1]), bb = Math.log(mag[m]), cc = Math.log(mag[m + 1]);
+      const d = a - 2 * bb + cc, p = d ? 0.5 * (a - cc) / d : 0;
+      const hz = fp + f[m] + p * step;
+      c.push({ hz, amp: Math.exp(bb - 0.25 * (a - cc) * p), c: 1200 * Math.log2(hz / fp) });
+    }
+  }
+  c.sort((x, y) => y.amp - x.amp);
+  const out = [];
+  for (const p of c) {
+    if (out.length >= k) break;
+    if (out.every(q => Math.abs(q.hz - p.hz) > 0.5 / T)) out.push(p);
+  }
+  return { peaks: out, level: max };
+}
+// ENGINE END
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const BLK = new Set([1, 3, 6, 8, 10]);
+const keyName = k => { const m = k + 20; return NAMES[m % 12] + (Math.floor(m / 12) - 1); };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('ut.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('ut.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const S = Object.assign({ key: 49, a4: 440, partial: 'auto', win: 4, over: {} }, store.get('s', {}));
+const save = () => store.set('s', S);
+const defStrings = k => k <= 8 ? 1 : k <= 28 ? 2 : 3;
+const strings = k => S.over[k] || defStrings(k);
+const f0 = k => S.a4 * Math.pow(2, (k - 49) / 12);
+const partialFor = k => S.partial === 'auto' ? (f0(k) >= 300 ? 1 : Math.min(4, Math.ceil(300 / f0(k)))) : +S.partial;
+const status = t => { $('status').textContent = t; };
+
+// ring geometry
+const SEG = { 1: [[-90, 270]], 2: [[180, 360], [0, 180]], 3: [[-150, -30], [-30, 90], [90, 210]] };
+const C = 100, R = 97, r = 60, GAP = 2.4;
+const pt = (rad, a) => [C + rad * Math.cos(a * Math.PI / 180), C + rad * Math.sin(a * Math.PI / 180)];
+function sector(a0, a1) {
+  if (a1 - a0 >= 360) return `M${C + R} ${C}A${R} ${R} 0 1 1 ${C - R} ${C}A${R} ${R} 0 1 1 ${C + R} ${C}ZM${C + r} ${C}A${r} ${r} 0 1 0 ${C - r} ${C}A${r} ${r} 0 1 0 ${C + r} ${C}Z`;
+  const lg = a1 - a0 > 180 ? 1 : 0, [x0, y0] = pt(R, a0), [x1, y1] = pt(R, a1), [x2, y2] = pt(r, a1), [x3, y3] = pt(r, a0);
+  return `M${x0} ${y0}A${R} ${R} 0 ${lg} 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 ${lg} 0 ${x3} ${y3}Z`;
+}
+let segs = [], geo = [];
+function buildRing() {
+  const n = strings(S.key), sp = SEG[n];
+  geo = sp.map(([a0, a1], i) => {
+    const g = n > 1 ? GAP : 0, s0 = a0 + g, s1 = a1 - g;
+    let lo = 1e9, hi = -1e9;
+    for (let t = 0; t <= 60; t++) { const a = s0 + (s1 - s0) * t / 60; for (const rad of [R, r]) { const x = pt(rad, a)[0]; lo = Math.min(lo, x); hi = Math.max(hi, x); } }
+    const mid = (s0 + s1) / 2, [lx, ly] = n === 1 ? [C, C + (R + r) / 2] : pt((R + r) / 2, mid);
+    return { d: sector(s0, s1), lo, w: hi - lo, lx, ly, i };
+  });
+  $('ring').innerHTML = '<defs>' + geo.map(g => `<clipPath id="cp${g.i}"><rect id="cr${g.i}" x="${g.lo}" y="0" width="0" height="200"/></clipPath>`).join('') + '</defs>' +
+    geo.map(g => `<path class="trk" fill-rule="evenodd" d="${g.d}"/><path class="fil" id="fp${g.i}" fill-rule="evenodd" clip-path="url(#cp${g.i})" d="${g.d}"/>`).join('') +
+    geo.map(g => `<rect class="plate" x="${g.lx - 25}" y="${g.ly - 17}" width="50" height="32" rx="9"/><text class="lbl num" x="${g.lx}" y="${g.ly - 9}">${n > 1 ? 'String ' + (g.i + 1) : 'String'}</text><text class="lbl" id="lb${g.i}" x="${g.lx}" y="${g.ly + 5}">–</text>`).join('') +
+    `<text class="note" x="100" y="104" id="nn"></text><text class="hz" x="100" y="122" id="nh"></text>`;
+  segs = sp.map(() => ({ c: null, hz: null, merged: -1 }));
+}
+const colorFor = c => Math.abs(c) <= 1 ? 'var(--ok)' : Math.abs(c) <= 5 ? 'var(--near)' : 'var(--felt)';
+const fillFor = c => c == null ? 0 : Math.abs(c) < 0.5 ? 1 : 1 - Math.pow(Math.min(1, Math.abs(c) / 50), 0.6);
+let lastHit = 0;
+function render() {
+  const k = S.key, n = partialFor(k), fp = f0(k) * n;
+  $('nn').textContent = keyName(k);
+  $('nh').textContent = `${f0(k).toFixed(2)} Hz` + (n > 1 ? ` · partial ${n} (${fp.toFixed(1)} Hz)` : '');
+  segs.forEach((s, i) => {
+    $('cr' + i).setAttribute('width', (fillFor(s.c) * geo[i].w).toFixed(2));
+    $('fp' + i).style.fill = s.c == null ? 'var(--line)' : colorFor(s.c);
+    $('lb' + i).textContent = s.c == null ? '–' : (s.c > 0 ? '+' : '') + s.c.toFixed(1) + '¢';
+  });
+  $('ring').classList.toggle('stale', performance.now() - lastHit > 1500);
+  $('rows').innerHTML = segs.map((s, i) => {
+    const lab = segs.length > 1 ? 'String ' + (i + 1) : 'String';
+    if (s.c == null) return `<li><i></i><b>${lab}</b><span>waiting</span><em>–</em></li>`;
+    const a = Math.abs(s.c), dir = a <= 1 ? 'in tune' : s.c > 0 ? 'sharp · bring down' : 'flat · bring up';
+    const m = s.merged >= 0 ? ` · same as ${s.merged + 1}` : '';
+    return `<li><i style="background:${colorFor(s.c)}"></i><b>${lab}</b><span>${dir}${m}</span><em>${(s.c > 0 ? '+' : '') + s.c.toFixed(1)}¢</em></li>`;
+  }).join('');
+  const live = segs.filter(s => s.hz != null);
+  if (live.length > 1) {
+    const hz = live.map(s => s.hz), cs = live.map(s => s.c);
+    const spread = Math.max(...cs) - Math.min(...cs), beats = (Math.max(...hz) - Math.min(...hz)) / n;
+    $('sum').textContent = `Spread between strings ${spread.toFixed(1)}¢ · about ${beats.toFixed(2)} beats/s`;
+  } else $('sum').textContent = '';
+  const resC = 1200 * Math.log2(1 + (2 / S.win) / fp);
+  $('res').textContent = `Detail limit at this key: about ${resC.toFixed(1)}¢ (${(2 / S.win).toFixed(2)} Hz at ${fp.toFixed(0)} Hz). Slower detail settings separate closer strings but react more slowly.`;
+  document.querySelectorAll('#sc button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.n === strings(k)));
+  $('partial').value = S.partial; $('win').value = String(S.win); $('a4').value = S.a4;
+}
+function assign(peaks) {
+  const k = segs.length, m = peaks.length;
+  if (!m) return;
+  let a;
+  if (segs.every(s => s.c == null)) {
+    const order = peaks.map((p, i) => i).sort((x, y) => peaks[x].c - peaks[y].c);
+    a = segs.map((s, i) => order[k > 1 ? Math.round(i * (m - 1) / (k - 1)) : 0]);
+  } else {
+    let bc = Infinity;
+    for (let code = 0; code < m ** k; code++) {
+      const t = []; let x = code;
+      for (let i = 0; i < k; i++) { t.push(x % m); x = Math.floor(x / m); }
+      if (new Set(t).size !== Math.min(m, k)) continue;
+      let cost = 0;
+      for (let i = 0; i < k; i++) cost += segs[i].c == null ? 0 : Math.abs(segs[i].c - peaks[t[i]].c);
+      if (cost < bc) { bc = cost; a = t; }
+    }
+  }
+  segs.forEach((s, i) => {
+    const p = peaks[a[i]];
+    s.c = s.c == null ? p.c : s.c + 0.55 * (p.c - s.c);
+    s.hz = p.hz;
+    s.merged = a.findIndex((v, j) => v === a[i] && j !== i);
+  });
+  lastHit = performance.now();
+}
+let tr = null;
+function setupTracker(sr) {
+  tr = new Tracker(sr);
+  tr.setup(f0(S.key) * partialFor(S.key), S.win);
+}
+function step() {
+  const sp = tr.spectrum();
+  if (!sp) return false;
+  const res = findPeaks(sp, segs.length);
+  assign(res.peaks);
+  return res.peaks.length > 0;
+}
+
+// mic
+let ctx = null, proc = null, stream = null, timer = null;
+async function startMic() {
+  if (!navigator.mediaDevices?.getUserMedia) { status('This view can’t use the microphone. Open the page from its own web address, or analyze a recording below.'); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { status('Microphone blocked here. Open the page from its own web address, or analyze a recording below.'); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC(); await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream), g = ctx.createGain();
+  proc = ctx.createScriptProcessor(4096, 1, 1); g.gain.value = 0;
+  src.connect(proc); proc.connect(g); g.connect(ctx.destination);
+  setupTracker(ctx.sampleRate);
+  proc.onaudioprocess = e => tr && tr.push(e.inputBuffer.getChannelData(0));
+  timer = setInterval(() => {
+    const hit = step();
+    status(hit ? `Listening to ${keyName(S.key)}` : `Listening… strike ${keyName(S.key)}`);
+    render();
+  }, 120);
+  $('go').textContent = 'Stop'; $('go').classList.add('on');
+}
+function stopMic() {
+  clearInterval(timer); timer = null;
+  if (proc) proc.onaudioprocess = null;
+  stream?.getTracks().forEach(t => t.stop());
+  ctx?.close?.(); ctx = proc = stream = null;
+  $('go').textContent = 'Listen'; $('go').classList.remove('on');
+}
+$('go').addEventListener('click', () => timer ? (stopMic(), status('Stopped.')) : startMic());
+
+// recording
+let fileRun = 0;
+$('file').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  stopMic();
+  const run = ++fileRun;
+  status('Reading recording…');
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext, ac = new AC(), ab = await file.arrayBuffer();
+    const buf = await new Promise((res, rej) => { const p = ac.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(rej); });
+    ac.close?.();
+    const ch = buf.getChannelData(0), ch2 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+    const x = new Float32Array(ch.length);
+    for (let i = 0; i < ch.length; i++) x[i] = ch2 ? (ch[i] + ch2[i]) / 2 : ch[i];
+    buildRing(); setupTracker(buf.sampleRate);
+    const hop = Math.round(0.12 * buf.sampleRate), dur = x.length / buf.sampleRate;
+    let pos = 0;
+    const frame = () => {
+      if (run !== fileRun) return;
+      for (let s = 0; s < 3 && pos < x.length; s++) { tr.push(x.subarray(pos, pos + hop)); pos += hop; step(); }
+      status(`Recording ${Math.min(dur, pos / buf.sampleRate).toFixed(1)} / ${dur.toFixed(1)} s`);
+      render();
+      if (pos < x.length) requestAnimationFrame(frame);
+      else { lastHit = performance.now(); status(segs.some(s => s.c != null) ? `Done: ${keyName(S.key)} as it sounded in the recording.` : `No clear ${keyName(S.key)} found in that recording.`); render(); }
+    };
+    requestAnimationFrame(frame);
+  } catch (err) { status('Couldn’t read that file. Try a different audio format.'); }
+});
+
+// keyboard
+function buildKeys() {
+  let wi = 0, html = '';
+  for (let k = 1; k <= 88; k++) {
+    const m = (k + 20) % 12, blk = BLK.has(m);
+    if (blk) html += `<button class="b" data-k="${k}" style="left:${wi * 31 - 10}px" aria-label="${keyName(k)}"></button>`;
+    else { html += `<button class="w" data-k="${k}" style="left:${wi * 31}px" aria-label="${keyName(k)}">${m === 0 ? keyName(k) : ''}</button>`; wi++; }
+  }
+  $('keys').style.width = wi * 31 + 'px';
+  $('keys').innerHTML = html;
+}
+function selectKey(k, scroll) {
+  S.key = Math.max(1, Math.min(88, k)); save();
+  document.querySelectorAll('#keys button').forEach(b => b.classList.toggle('sel', +b.dataset.k === S.key));
+  buildRing();
+  if (tr) setupTracker(tr.sr);
+  if (scroll) { const b = document.querySelector(`#keys [data-k="${S.key}"]`), kb = $('kb'); kb.scrollLeft = b.offsetLeft - kb.clientWidth / 2 + 15; }
+  render();
+}
+$('keys').addEventListener('click', e => { const b = e.target.closest('button'); if (b) selectKey(+b.dataset.k, false); });
+$('prev').addEventListener('click', () => selectKey(S.key - 1, true));
+$('next').addEventListener('click', () => selectKey(S.key + 1, true));
+addEventListener('keydown', e => { if (e.target.matches('input,select')) return; if (e.key === 'ArrowLeft') selectKey(S.key - 1, true); if (e.key === 'ArrowRight') selectKey(S.key + 1, true); });
+$('sc').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const n = +b.dataset.n;
+  if (n === defStrings(S.key)) delete S.over[S.key]; else S.over[S.key] = n;
+  selectKey(S.key, false);
+});
+$('partial').addEventListener('change', e => { S.partial = e.target.value; selectKey(S.key, false); });
+$('win').addEventListener('change', e => { S.win = +e.target.value; selectKey(S.key, false); });
+$('a4').addEventListener('change', e => { const v = +e.target.value; if (v >= 415 && v <= 466) S.a4 = v; selectKey(S.key, false); });
+$('reorder').addEventListener('click', () => { segs.forEach(s => { s.c = null; s.hz = null; s.merged = -1; }); render(); });
+
+const start = d => {
+  if (d && d.key) Object.assign(S, d);
+  window.claude?.hot?.snapshot?.(() => S);
+  buildKeys(); selectKey(S.key, true);
+  setInterval(() => { if (!timer) return; $('ring').classList.toggle('stale', performance.now() - lastHit > 1500); }, 500);
+};
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
